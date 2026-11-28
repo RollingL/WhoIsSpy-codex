@@ -13,7 +13,7 @@
     "build": "npm run typecheck && npm run build:client",
     "test": "vitest run && npm run check:words",
     "test:unit": "vitest run tests/unit",
-    "test:e2e": "playwright test",
+    "test:e2e": "npm run build:client && playwright test",
     "check:words": "node scripts/check-words.mjs",
     "deploy": "npm run build && wrangler deploy",
     "deploy:dry-run": "npm run build && wrangler deploy --dry-run --outdir dist/worker"

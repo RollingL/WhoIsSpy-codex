@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "谁是卧底",
+  "short_name": "谁是卧底",
+  "description": "和朋友在线描述、讨论、投票，找出卧底。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f5fa",
+  "theme_color": "#f6f5fa",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
