@@ -16,6 +16,11 @@ function appShell(): Plugin {
     apply: 'build',
     enforce: 'post',
     generateBundle(_options, bundle) {
+      for (const item of Object.values(bundle)) {
+        if (item.type === 'chunk' && Object.keys(item.modules).some(id => /[/\\]src[/\\](server|word-bank|game)[/\\]/.test(id))) {
+          this.error('Browser bundle contains a server-only game module.')
+        }
+      }
       const template = readFileSync('src/client/service-worker.js', 'utf8')
       const paths = ['/', ...Object.keys(bundle).filter(file => file.startsWith('assets/')).map(file => `/${file}`), ...publicShell]
       const hash = createHash('sha256').update(template).update(readFileSync('index.html')).update(JSON.stringify(paths))

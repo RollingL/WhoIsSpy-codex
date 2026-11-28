@@ -66,6 +66,7 @@ export function Records({ descriptions, ballots, names, result }: {
             <ul>{ballot.votes.map(vote => <li key={vote.voterId}>
               <span>{name(vote.voterId)}</span><strong>{vote.targetId ? name(vote.targetId) : '弃票'}</strong>
             </li>)}</ul>
+            {ballot.interrupted && <p className="muted">此轮因玩家离场提前结束。</p>}
             {ballot.eliminatedId && <p className="muted">淘汰 {name(ballot.eliminatedId)}</p>}
             {!!ballot.tied.length && <p className="muted">平票 {ballot.tied.map(name).join('、')}</p>}
           </section>)}

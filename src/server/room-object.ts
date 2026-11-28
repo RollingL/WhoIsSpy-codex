@@ -120,12 +120,7 @@ export class GameRoom extends DurableObject<Env> {
       .filter(session => session.expiresAt <= now || session.accessStamp !== stamp)
       .map(session => session.id)
     const sessions = expired.length ? { ...this.store.sessions } : undefined
-    if (sessions) {
-      for (const id of expired) {
-        delete sessions[id]
-        removeMember(room, id)
-      }
-    }
+    if (sessions) for (const id of expired) delete sessions[id]
     const valid = sessions ?? this.store.sessions
     const connected = new Set<string>()
     for (const { ws, attachment } of this.sockets()) {
@@ -137,6 +132,7 @@ export class GameRoom extends DurableObject<Env> {
       }
     }
     setPresence(room, connected, now)
+    for (const id of expired) removeMember(room, id)
     advanceRoom(room, now, this.rules)
     const clean = cleanIdleRoom(room, now, this.rules.timings)
     const started = room.game && room.game.id !== before.game?.id
@@ -231,8 +227,14 @@ export class GameRoom extends DurableObject<Env> {
     if (!this.globalCreationLimit.allow('all', now) || !this.creationLimit.allow(network, now)) {
       return errorResponse('rate', 429)
     }
-    if (stamp && !this.passwordLimit.allow(network, now)) return errorResponse('rate', 429)
-    if (stamp && !equalDigests(await digest(body.password), stamp)) return errorResponse('password', 403)
+    if (stamp && this.passwordLimit.blocked(network, now)) return errorResponse('rate', 429)
+    if (stamp && !equalDigests(await digest(body.password), stamp)) {
+      this.passwordLimit.allow(network, now)
+      return errorResponse('password', 403)
+    }
+    if (Object.values(room.members).filter(online).length >= this.maxOnline || this.sockets().length >= this.maxConnections) {
+      return errorResponse('roomFull', 429)
+    }
     const id = crypto.randomUUID()
     const nickname = validateNickname(room, body.nickname, id, now, this.rules.timings)
     const sessions = { ...this.store.sessions }

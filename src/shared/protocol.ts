@@ -90,6 +90,7 @@ export interface Ballot {
   votes: { voterId: string; targetId: string | null }[]
   tied: string[]
   eliminatedId: string | null
+  interrupted?: boolean
 }
 
 export interface RoundResult {

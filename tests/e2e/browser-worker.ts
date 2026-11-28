@@ -6,7 +6,7 @@ import type { Env } from '../../src/server/room-object'
 
 export class GameRoom extends ProductionRoom {
   protected override readonly rules: GameDependencies = {
-    timings: { ...TIMES, countdown: 1600, roundResult: 750 },
+    timings: { ...TIMES, roundResult: 2000 },
     random: Math.random, id: () => crypto.randomUUID(),
     pickWords: () => ({ key: 'test-pair', words: ['芒果', '菠萝'] }),
   }

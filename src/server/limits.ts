@@ -8,6 +8,11 @@ export class WindowLimit {
 
   constructor(private readonly maximum: number, private readonly windowMs: number) {}
 
+  blocked(key: string, now: number): boolean {
+    const current = this.windows.get(key)
+    return !!current && current.until > now && current.count >= this.maximum
+  }
+
   allow(key: string, now: number): boolean {
     const current = this.windows.get(key)
     if (current && current.until > now) {

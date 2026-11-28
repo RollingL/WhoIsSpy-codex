@@ -31,7 +31,7 @@ export function startGame(room: RoomState, now: number, deps: GameDependencies):
       role: index < counts.undercover ? 'undercover' : 'civilian', status: 'alive',
     })),
     order: shuffle(roster.map(member => member.id), deps.random),
-    words: { civilian, undercover }, queue: [], candidates: [], votes: {},
+    words: { civilian, undercover }, queue: [], candidates: [], voters: [], votes: {},
     seen: [], endedDiscussion: [], descriptions: [], ballots: [], eliminations: [],
     noEliminationRounds: 0, roundResult: null, outcome: null,
   }
@@ -61,7 +61,7 @@ function finishAfterDeparture(room: RoomState, game: Game, now: number): boolean
   if (active.length && !active.some(player => online(room.members[player.id]))) return false
   const outcome = victory(game, 'departure')
   if (!outcome) return false
-  finish(room, game, now, outcome)
+  finishForExit(room, game, now, outcome)
   return true
 }
 
@@ -73,6 +73,7 @@ function startDescription(room: RoomState, game: Game, now: number, timings: Tim
 
 function startVoting(room: RoomState, game: Game, now: number, timings: Timings, tie: boolean): void {
   if (!tie) game.candidates = living(game).map(player => player.id)
+  game.voters = living(game).map(player => player.id)
   game.votes = {}
   changePhase(room, tie ? 'TIE_VOTING' : 'VOTING', now + timings.vote)
 }
@@ -88,9 +89,9 @@ export function voteProgress(game: Game): { received: number; eligible: number }
   return { eligible: eligible.length, received: eligible.filter(player => game.votes[player.id]).length }
 }
 
-function settleVote(room: RoomState, game: Game, now: number, timings: Timings, tie: boolean): void {
+function recordVote(game: Game, tie: boolean, interrupted = false) {
   const counts = new Map<string, number>()
-  const votes = living(game).map(({ id }) => {
+  const votes = (game.voters ?? living(game).map(player => player.id)).map(id => {
     const choice = game.votes[id]
     const targetId = choice && voteTargets(game, id).includes(choice) ? choice : null
     if (targetId) counts.set(targetId, (counts.get(targetId) ?? 0) + 1)
@@ -98,12 +99,25 @@ function settleVote(room: RoomState, game: Game, now: number, timings: Timings, 
   })
   const highest = Math.max(0, ...counts.values())
   const leaders = game.order.filter(id => counts.get(id) === highest)
-  const eliminatedId = leaders.length === 1 ? leaders[0]! : null
+  const eliminatedId = !interrupted && leaders.length === 1 ? leaders[0]! : null
   game.ballots.push({
     round: game.round, attempt: tie ? 2 : 1, candidates: [...game.candidates], votes,
-    tied: leaders.length > 1 ? leaders : [], eliminatedId,
+    tied: !interrupted && leaders.length > 1 ? leaders : [], eliminatedId,
+    ...(interrupted ? { interrupted: true } : {}),
   })
   game.votes = {}
+  return { highest, leaders, eliminatedId }
+}
+
+function finishForExit(room: RoomState, game: Game, now: number, outcome: Outcome): void {
+  if (room.phase === 'VOTING' || room.phase === 'TIE_VOTING') {
+    recordVote(game, room.phase === 'TIE_VOTING', true)
+  }
+  finish(room, game, now, outcome)
+}
+
+function settleVote(room: RoomState, game: Game, now: number, timings: Timings, tie: boolean): void {
+  const { highest, leaders, eliminatedId } = recordVote(game, tie)
 
   if (leaders.length > 1 && !tie) {
     game.candidates = leaders
@@ -145,7 +159,7 @@ export function advanceGame(room: RoomState, game: Game, now: number, timings: T
   const active = living(game)
   const expired = room.deadline !== null && room.deadline <= now
   if (!active.length && room.phase !== 'ROUND_RESULT') {
-    finish(room, game, now, { winner: 'aborted', reason: 'all_left' })
+    finishForExit(room, game, now, { winner: 'aborted', reason: 'all_left' })
     return true
   }
   switch (room.phase) {

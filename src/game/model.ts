@@ -58,6 +58,7 @@ export interface Game {
   endedDiscussion: string[]
   votes: Record<string, string>
   candidates: string[]
+  voters: string[]
   descriptions: Description[]
   ballots: Ballot[]
   eliminations: string[]

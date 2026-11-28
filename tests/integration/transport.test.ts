@@ -165,3 +165,84 @@ describe('Worker 和 SQLite Durable Object', () => {
     expect((await connect(registered.cookie)).state?.me.id).toBe(registered.id)
   })
 })
+
+async function startPlayers(peers: Peer[]): Promise<void> {
+  await Promise.all(peers.map(peer => peer.act({ kind: 'join' })))
+  await Promise.all(peers.map(peer => peer.act({ kind: 'ready', value: true })))
+  await Promise.all(peers.map(peer => peer.waitFor(state => state.phase === 'WORD_REVEAL')))
+}
+
+async function throughDescriptions(peers: Peer[]): Promise<void> {
+  await Promise.all(peers.map(peer => peer.act({ kind: 'seen' })))
+  for (let index = 0; index < peers.length; index++) {
+    const state = await peers[0]!.waitFor(s => s.phase === 'DESCRIBING' && s.descriptions.length === index)
+    const speaker = peers.find(peer => peer.state?.me.id === state.turn)!
+    await speaker.waitFor(s => s.version === state.version)
+    await speaker.act({ kind: 'describe', text: `公开线索 ${index + 1}` })
+  }
+  await Promise.all(peers.map(peer => peer.waitFor(state => state.phase === 'DISCUSSING')))
+}
+
+it('休眠保留 WS 附件，冷重启后恢复词语、描述、票和去重记录', async () => {
+  const users = await Promise.all(['玩家甲', '玩家乙', '玩家丙'].map(name => credentials(name)))
+  const peers = await Promise.all(users.map(user => connect(user.cookie)))
+  await startPlayers(peers)
+  await throughDescriptions(peers)
+  await Promise.all(peers.map(peer => peer.act({ kind: 'endDiscussion' })))
+  await Promise.all(peers.map(peer => peer.waitFor(state => state.phase === 'VOTING')))
+  const player = peers[0]!
+  const original = player.state!
+  const request = player.envelope({ kind: 'vote', target: users[1]!.id })
+  const rejected = player.envelope({ kind: 'vote', target: users[2]!.id })
+  const [accepted, duplicate] = await Promise.all([player.send(request), player.send(rejected)])
+  expect(accepted).toMatchObject({ ok: true })
+  expect(duplicate).toMatchObject({ ok: false, code: 'duplicate' })
+
+  await mf.unsafeEvictDurableObject('undercover-tests', 'GameRoom', { name: 'public-room-v1', webSockets: 'hibernate' })
+  const eventCount = player.events.length
+  player.socket.send('{"type":"ping"}')
+  await expect.poll(() => player.events.slice(eventCount).some(event => event.type === 'pong')).toBe(true)
+  expect(await player.send(request)).toMatchObject({ ok: true })
+  expect(player.state?.me.id).toBe(original.me.id)
+
+  await mf.unsafeEvictDurableObject('undercover-tests', 'GameRoom', { name: 'public-room-v1', webSockets: 'close' })
+  const resumed = await connect(users[0]!.cookie)
+  expect(resumed.state?.gameId).toBe(original.gameId)
+  expect(resumed.state?.me).toMatchObject({ id: original.me.id, word: original.me.word, voted: true })
+  expect(resumed.state?.descriptions).toEqual(original.descriptions)
+  expect(resumed.state?.voteCount).toEqual({ eligible: 3, received: 1 })
+  expect(await resumed.send(request)).toMatchObject({ ok: true })
+})
+
+it('拒绝过期上下文、错误请求及超长的 WS 数据', async () => {
+  const user = await credentials('状态检验')
+  const peer = await connect(user.cookie)
+  const action = peer.envelope({ kind: 'join' })
+  expect(await peer.send({ ...action, version: action.version + 1 })).toMatchObject({ code: 'stale', ok: false })
+  expect(await peer.send({ ...action, gameId: crypto.randomUUID() })).toMatchObject({ code: 'stale', ok: false })
+  expect(await peer.send({ ...action, round: action.round + 1 })).toMatchObject({ code: 'stale', ok: false })
+  peer.socket.send(JSON.stringify({ ...action, id: 'bad-format' }))
+  await expect.poll(() => peer.events.some(event => event.type === 'error' && event.code === 'malformed')).toBe(true)
+  expect(peer.state?.members[0]?.joined).toBe(false)
+  const closed = new Promise<number>(resolve =>
+    peer.socket.addEventListener('close', event => resolve(event.code), { once: true }))
+  peer.socket.send('长'.repeat(1400))
+  expect(await closed).toBe(1009)
+})
+
+it('默认同时接入 8 名玩家和 24 名旁观者，达到连接边界时保护已入场者', async () => {
+  const users = await Promise.all(Array.from({ length: 32 }, (_, index) => credentials(`好友${index + 1}`)))
+  const peers = await Promise.all(users.map(user => connect(user.cookie)))
+  expect((await signup('候补观众')).status).toBe(429)
+  const players = peers.slice(0, 8)
+  const watchers = peers.slice(8)
+  await startPlayers(players)
+  await Promise.all(watchers.map(peer => peer.waitFor(state =>
+    state.phase === 'WORD_REVEAL' && state.me.word === null &&
+    state.members.filter(member => member.joined).length === 8 && state.members.length === 32)))
+  await throughDescriptions(players)
+  await watchers[0]!.act({ kind: 'chat', text: '旁观频道验证' })
+  await expect.poll(() => watchers.every(peer => peer.events.some(event =>
+    event.type === 'chat' && event.message.text === '旁观频道验证'))).toBe(true)
+  expect(players.every(peer => peer.events.every(event => event.type !== 'chat'))).toBe(true)
+})
