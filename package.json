@@ -1,0 +1,36 @@
+{
+  "name": "who-is-undercover-pwa",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "dev": "npm run build:client && wrangler dev",
+    "build:client": "vite build",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && npm run build:client",
+    "test": "vitest run && npm run check:words",
+    "test:unit": "vitest run tests/unit",
+    "test:e2e": "playwright test",
+    "check:words": "node scripts/check-words.mjs",
+    "deploy": "npm run build && wrangler deploy",
+    "deploy:dry-run": "npm run build && wrangler deploy --dry-run --outdir dist/worker"
+  },
+  "dependencies": {
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261127.1",
+    "@playwright/test": "^1.62.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "typescript": "~6.0.0",
+    "vite": "^8.4.0",
+    "vitest": "^4.1.0",
+    "wrangler": "^4.169.0"
+  }
+}
