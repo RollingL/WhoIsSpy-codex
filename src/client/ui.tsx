@@ -68,15 +68,12 @@ export function ConnectionNotice({ status, retry }: { status: ConnectionStatus; 
 }
 
 export function Timer({ deadline, serverTime, receivedAt }: { deadline: number; serverTime: number; receivedAt: number }) {
-  const calculate = () => Math.max(0, Math.ceil((deadline - serverTime - (performance.now() - receivedAt)) / 1000))
-  const [seconds, setSeconds] = useState(calculate)
+  const [seconds, setSeconds] = useState(() => Math.max(0, Math.ceil((deadline - serverTime) / 1000)))
   useEffect(() => {
-    const tick = () => setSeconds(calculate())
+    const tick = () => setSeconds(Math.max(0, Math.ceil((deadline - serverTime - (performance.now() - receivedAt)) / 1000)))
     tick()
     const interval = window.setInterval(tick, 250)
     return () => window.clearInterval(interval)
-    // The three server time anchors define the countdown.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deadline, serverTime, receivedAt])
   return <div className={`timer ${seconds <= 5 ? 'timer-soon' : ''}`} aria-label={`剩余 ${seconds} 秒`}>
     <strong>{String(seconds).padStart(2, '0')}</strong><span>秒</span>

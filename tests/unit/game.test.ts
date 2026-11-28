@@ -333,3 +333,44 @@ describe('离线及退出', () => {
     expect(s.room.game).toBeNull()
   })
 })
+
+it('平票候选人离场后，唯一剩余候选人自动弃票，其他人可以复投', () => {
+  const s = scenario(7)
+  const game = s.start()
+  s.toVoting()
+  const [a, b] = game.players.filter(player => player.role === 'civilian')
+  const voters = game.players.filter(player => player.id !== a!.id && player.id !== b!.id)
+  s.act(a!.id, { kind: 'vote', target: b!.id })
+  s.act(b!.id, { kind: 'vote', target: a!.id })
+  for (const [index, voter] of voters.slice(0, 4).entries()) {
+    s.act(voter.id, { kind: 'vote', target: index % 2 === 0 ? a!.id : b!.id })
+  }
+  s.deadline()
+  expect(s.room.phase).toBe('TIE_DESCRIBING')
+  s.act(a!.id, { kind: 'forfeit', confirm: true })
+  s.describeAll()
+  expect(s.room.phase).toBe('TIE_VOTING')
+  expect(s.view(b!.id).me.targets).toEqual([])
+  expect(s.view(b!.id).voteCount).toEqual({ eligible: 5, received: 0 })
+  for (const voter of voters) s.act(voter.id, { kind: 'vote', target: b!.id })
+  expect(s.room.phase).toBe('ROUND_RESULT')
+  expect(s.view('guest').ballots.at(-1)?.votes).toContainEqual({ voterId: b!.id, targetId: null })
+})
+
+it('投票期间离场导致提前结算时保留投票记录，且不重复认定为淘汰', () => {
+  const s = scenario()
+  const game = s.start()
+  s.toVoting()
+  const undercover = game.players.find(player => player.role === 'undercover')!
+  const [voter, target] = game.players.filter(player => player.role === 'civilian')
+  s.act(voter!.id, { kind: 'vote', target: target!.id })
+  s.act(undercover.id, { kind: 'forfeit', confirm: true })
+  expect(s.room.phase).toBe('VOTING')
+  expect(s.view('guest').ballots).toEqual([])
+  s.deadline()
+  const result = s.view('guest').result
+  expect(result?.outcome).toEqual({ winner: 'civilian', reason: 'departure' })
+  expect(result?.eliminations).toEqual([])
+  expect(result?.ballots[0]).toMatchObject({ interrupted: true, eliminatedId: null })
+  expect(result?.ballots[0]?.votes).toContainEqual({ voterId: voter!.id, targetId: target!.id })
+})

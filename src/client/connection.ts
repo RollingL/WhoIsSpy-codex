@@ -75,7 +75,9 @@ export class RoomConnection {
         this.ready = true
         this.tries = 0
         this.observer.status('online')
-        for (const item of this.pending.values()) socket.send(item.wire)
+        for (const item of this.pending.values()) {
+          if (!this.transmit(item.wire)) break
+        }
       }
     })
     socket.addEventListener('close', event => {
@@ -138,8 +140,19 @@ export class RoomConnection {
     if (!socket || !this.ready || socket.readyState !== WebSocket.OPEN) return
     window.clearTimeout(this.healthTimer)
     this.healthTimer = window.setTimeout(() => this.lose(socket), PING_TIMEOUT)
-    socket.send(PING)
-    if (resync) socket.send('{"type":"sync"}')
+    if (this.transmit(PING) && resync) this.transmit('{"type":"sync"}')
+  }
+
+  private transmit(wire: string): boolean {
+    const socket = this.socket
+    if (socket?.readyState !== WebSocket.OPEN) return false
+    try {
+      socket.send(wire)
+      return true
+    } catch {
+      this.lose(socket)
+      return false
+    }
   }
 
   private offline = (): void => {
@@ -180,12 +193,12 @@ export class RoomConnection {
     return new Promise(resolve => {
       const timeout = window.setTimeout(() => this.finish(id, '暂未收到确认，请查看最新状态后再试。'), SEND_TIMEOUT)
       this.pending.set(id, { wire, timeout, resolve })
-      try { this.socket!.send(wire) } catch { this.finish(id, '消息发送失败，请重试。') }
+      this.transmit(wire)
     })
   }
 
   previousResult(): void {
-    if (this.ready && this.socket?.readyState === WebSocket.OPEN) this.socket.send('{"type":"previousResult"}')
+    if (this.ready) this.transmit('{"type":"previousResult"}')
   }
 
   dispose(): void {

@@ -212,6 +212,7 @@ function RoomScreen({ appearance, expired }: { appearance: Appearance; expired()
     </Sheet>}
     {panel === 'forfeit' && <Sheet title="退出本局？" close={close}>
       <p className="text-content">退出后会转为旁观者，本局不能重新加入。退出可能影响胜负。</p>
+      {operationFault && <p className="form-fault" role="alert">{operationFault}</p>}
       <div className="dialog-actions">
         <button className="button secondary" onClick={close}>继续游戏</button>
         <button className="button danger" disabled={!forfeit || !enabled || pending}
@@ -254,8 +255,21 @@ function App() {
     return () => request.abort()
   }, [attempt])
 
+  const retrySession = useCallback(() => {
+    setFault('')
+    setBusy(true)
+    setAttempt(value => value + 1)
+  }, [])
+
+  useEffect(() => {
+    if (ready || busy) return
+    window.addEventListener('online', retrySession)
+    return () => window.removeEventListener('online', retrySession)
+  }, [ready, busy, retrySession])
+
   const expire = useCallback(() => {
     setSession(null)
+    setReady(false)
     setFault('会话已过期或昵称已被使用，请重新进入。')
     setBusy(true)
     setAttempt(value => value + 1)
@@ -278,11 +292,7 @@ function App() {
 
   if (session) return <RoomScreen key={session.id} appearance={appearance} expired={expire} />
   return <Signup appearance={appearance} busy={busy} ready={ready} fault={fault}
-    passwordRequired={passwordRequired} enter={enter} retry={() => {
-      setFault('')
-      setBusy(true)
-      setAttempt(value => value + 1)
-    }} />
+    passwordRequired={passwordRequired} enter={enter} retry={retrySession} />
 }
 
 createRoot(document.querySelector('#root')!).render(<App />)

@@ -2,7 +2,7 @@ import { errorResponse, localHTTP } from './http'
 import type { Env } from './room-object'
 export { GameRoom } from './room-object'
 
-export const ROOM_NAME = 'public-room-v1'
+const ROOM_NAME = 'public-room-v1'
 
 export default {
   fetch(request, env) {

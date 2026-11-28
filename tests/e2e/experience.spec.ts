@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { enter, expect, test } from './fixture'
 
-test('多人从大厅玩到结算，再开一局保留玩家名单', async ({ browser, page, app }) => {
+test('多人从大厅玩到结算，再开一局保留玩家名单', async ({ browser, browserName, page, app }) => {
   const contexts = await Promise.all(Array.from({ length: 3 }, () => browser.newContext()))
   const players = await Promise.all(contexts.map(context => context.newPage()))
   const names = ['小林', '小李', '小陈']
@@ -19,6 +19,13 @@ test('多人从大厅玩到结算，再开一局保留玩家名单', async ({ br
     await phase(page, 'LOBBY')
     await tab.getByRole('button', { name: '准备', exact: true }).click()
     await phase(page, 'WORD_REVEAL')
+    if (browserName === 'chromium') {
+      await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+      app.update()
+      await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration())?.update() })
+      await expect(page.getByText('新版本已就绪，本局结束后可更新。')).toBeVisible()
+      await expect(page.getByRole('button', { name: '更新应用' })).toHaveCount(0)
+    }
     await expect(page.getByRole('button', { name: '查看词语' })).toHaveCount(0)
     await Promise.all(players.map(async player => {
       await player.getByRole('button', { name: '查看词语', exact: true }).click()
@@ -63,6 +70,14 @@ test('多人从大厅玩到结算，再开一局保留玩家名单', async ({ br
     }))
     await phase(page, 'GAME_RESULT')
     await expect(page.getByRole('heading', { name: /平民获胜|卧底获胜/ })).toBeVisible()
+    if (browserName === 'chromium') {
+      const timeOrigin = await page.evaluate(() => performance.timeOrigin)
+      await page.getByRole('button', { name: '更新应用' }).click()
+      await expect(page.getByText('已准备好新版本，下次打开时生效。')).toBeVisible()
+      await expect.poll(() => page.evaluate(async () => (await caches.keys()).filter(key => key.startsWith('undercover-shell-'))))
+        .toEqual(['undercover-shell-fixture-1'])
+      expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin)
+    }
     await page.getByRole('button', { name: '查看记录' }).click()
     await expect(page.getByRole('heading', { name: '阵营与身份' })).toBeVisible()
     await expect(page.getByRole('heading', { name: '投票记录' })).toBeVisible()
@@ -73,5 +88,61 @@ test('多人从大厅玩到结算，再开一局保留玩家名单', async ({ br
     await expect(page.getByRole('button', { name: '加入游戏' })).toBeVisible()
   } finally {
     await Promise.all(contexts.map(context => context.close()))
+  }
+})
+
+test('主动退出需要二次确认，离场后不能重新加入当前对局', async ({ browser, page, app }) => {
+  const contexts = await Promise.all(Array.from({ length: 2 }, () => browser.newContext()))
+  const otherPlayers = await Promise.all(contexts.map(context => context.newPage()))
+  const players = [page, ...otherPlayers]
+  try {
+    await Promise.all(players.map((player, index) => enter(player, app.url, `退出测试${index + 1}`)))
+    await Promise.all(players.map(player => player.getByRole('button', { name: '加入游戏' }).click()))
+    await Promise.all(players.map(player => player.getByRole('button', { name: '准备', exact: true }).click()))
+    await expect(page.getByTestId('phase')).toHaveAttribute('data-phase', 'WORD_REVEAL')
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '退出本局' }).click()
+    await page.getByRole('button', { name: '继续游戏' }).click()
+    await expect(page.getByRole('button', { name: '查看词语', exact: true })).toBeVisible()
+
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '退出本局' }).click()
+    await page.getByRole('button', { name: '确认退出' }).click()
+    await expect(page.getByRole('heading', { name: '旁观聊天' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '查看词语', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '加入游戏' })).toHaveCount(0)
+    await Promise.all(otherPlayers.map(player => player.getByRole('button', { name: '已查看', exact: true }).click()))
+    await expect(page.getByTestId('phase')).toHaveAttribute('data-phase', 'GAME_RESULT')
+    await expect(page.getByText('有玩家退出或断线超时，剩余人数已满足胜负条件。')).toBeVisible()
+  } finally {
+    await Promise.all(contexts.map(context => context.close()))
+  }
+})
+
+test('查看历史时保留滚动位置，并提示未读消息', async ({ browser, page, app }) => {
+  const second = await browser.newContext()
+  try {
+    await page.setViewportSize({ width: 320, height: 568 })
+    const friend = await second.newPage()
+    await Promise.all([enter(page, app.url, '看历史'), enter(friend, app.url, '发消息')])
+    const say = async (sender: Page, text: string) => {
+      await sender.getByRole('textbox', { name: '聊天消息' }).fill(text)
+      await sender.getByRole('button', { name: '发送消息' }).click()
+      await expect(page.getByText(text, { exact: true })).toBeVisible()
+    }
+    await say(page, '第一条长消息。'.repeat(26))
+    await say(page, '第二条长消息。'.repeat(26))
+    await say(friend, '第三条长消息。'.repeat(26))
+    const log = page.getByRole('log')
+    await expect.poll(() => log.evaluate(element => element.scrollTop)).toBeGreaterThan(50)
+    await log.evaluate(element => { element.scrollTop = 0; element.dispatchEvent(new Event('scroll')) })
+    await say(friend, '这是一条新消息')
+    await expect(page.getByRole('button', { name: '1 条新消息' })).toBeVisible()
+    expect(await log.evaluate(element => element.scrollTop)).toBe(0)
+    await page.getByRole('button', { name: '1 条新消息' }).click()
+    await expect.poll(() => log.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight))
+      .toBeLessThan(5)
+  } finally {
+    await second.close()
   }
 })

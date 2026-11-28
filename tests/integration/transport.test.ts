@@ -5,16 +5,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Action, ActionRequest, ServerEvent, Snapshot } from '../../src/shared/protocol'
 
 const ORIGIN = 'http://localhost'
-const entry = buildSync({
-  entryPoints: ['tests/integration/entry.ts'], bundle: true, write: false, format: 'esm',
-  external: ['cloudflare:workers'], target: 'es2022',
-}).outputFiles[0]!.text
+function bundle(path: string): string {
+  return buildSync({
+    entryPoints: [path], bundle: true, write: false, format: 'esm',
+    external: ['cloudflare:workers'], target: 'es2022',
+  }).outputFiles[0]!.text
+}
 
-function runtime(bindings: Record<string, string> = {}) {
+const entry = bundle('tests/integration/entry.ts')
+
+function runtime(bindings: Record<string, string> = {}, script = entry) {
   return new Miniflare(convertV4MiniflareOptions({
     name: 'undercover-tests',
     modules: true,
-    script: entry,
+    script,
     compatibilityDate: '2026-11-18',
     durableObjects: { ROOM: { className: 'GameRoom', useSQLite: true } },
     unsafeInspectDurableObjects: true,
@@ -245,4 +249,45 @@ it('默认同时接入 8 名玩家和 24 名旁观者，达到连接边界时保
   await expect.poll(() => watchers.every(peer => peer.events.some(event =>
     event.type === 'chat' && event.message.text === '旁观频道验证'))).toBe(true)
   expect(players.every(peer => peer.events.every(event => event.type !== 'chat'))).toBe(true)
+})
+
+it('生产入口可直接由 workerd 加载，并访问同一 SQLite 房间', async () => {
+  await mf.dispose()
+  mf = runtime({}, bundle('src/server/index.ts'))
+  const member = await credentials('生产入口验证')
+  const peer = await connect(member.cookie)
+  await peer.act({ kind: 'join' })
+  expect(peer.state?.members.find(candidate => candidate.id === member.id)?.joined).toBe(true)
+})
+
+it('HTTPS 使用受保护的主机 Cookie，昵称和公开玩家 ID 无法替代凭证', async () => {
+  const secureOrigin = 'https://undercover.example'
+  const response = await mf.dispatchFetch(secureOrigin + '/api/session', {
+    method: 'POST', headers: { Origin: secureOrigin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nickname: '安全会话' }),
+  })
+  expect(response.status).toBe(200)
+  const cookie = response.headers.get('set-cookie') ?? ''
+  expect(cookie.startsWith('__Host-undercover=')).toBe(true)
+  for (const attribute of ['Secure', 'HttpOnly', 'SameSite=Strict', 'Path=/']) {
+    expect(cookie.includes(attribute)).toBe(true)
+  }
+  const { session } = await response.json() as { session: { id: string; nickname: string } }
+  expect(Object.keys(session).sort()).toEqual(['id', 'nickname'])
+  const spoof = await mf.dispatchFetch(secureOrigin + '/api/socket', {
+    headers: { Origin: secureOrigin, Upgrade: 'websocket', Cookie: '__Host-undercover=' + session.id },
+  })
+  expect(spoof.status).toBe(401)
+})
+
+it('不同会话提交相同请求 ID 时，服务端仍分配不同聊天消息 ID', async () => {
+  const users = await Promise.all(['消息甲', '消息乙'].map(name => credentials(name)))
+  const [first, second] = await Promise.all(users.map(user => connect(user.cookie))) as [Peer, Peer]
+  const request = first.envelope({ kind: 'chat', text: '消息甲内容' })
+  expect(await first.send(request)).toMatchObject({ ok: true })
+  expect(await second.send({ ...request, action: { kind: 'chat', text: '消息乙内容' } })).toMatchObject({ ok: true })
+  const messages = second.events.flatMap(event => event.type === 'chat' ? [event.message] : [])
+  expect(messages).toHaveLength(2)
+  expect(messages[0]?.id).not.toBe(messages[1]?.id)
+  expect(messages.map(message => message.playerId)).toEqual(users.map(user => user.id))
 })

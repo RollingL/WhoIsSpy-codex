@@ -304,7 +304,7 @@ export class GameRoom extends DurableObject<Env> {
         if (!this.chatLimit.allow(id, now)) throw new GameError('rate')
         const { channel, text } = checkChat(before, id, request.action.text)
         const message: ChatMessage = {
-          id: request.id, channel, text, at: now, playerId: id, nickname: before.members[id]!.nickname,
+          id: crypto.randomUUID(), channel, text, at: now, playerId: id, nickname: before.members[id]!.nickname,
         }
         await this.write(before, { chat: message, receipt })
         for (const target of this.sockets()) {
